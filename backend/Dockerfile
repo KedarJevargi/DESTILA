@@ -3,12 +3,12 @@ FROM python:3.12-slim
 WORKDIR /app
 
 RUN pip install --no-cache-dir \
-    fastapi>=0.115.0 \
+    "fastapi>=0.115.0" \
     "uvicorn[standard]>=0.30.0" \
-    sqlalchemy>=2.0.30 \
+    "sqlalchemy>=2.0.30" \
     "psycopg[binary]>=3.2.0" \
-    pydantic>=2.7.0 \
-    pydantic-settings>=2.2.0
+    "pydantic>=2.7.0" \
+    "pydantic-settings>=2.2.0"
 
 COPY app ./app
 COPY pyproject.toml ./pyproject.toml
