@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from app.engine.dataset import FactoryDataset, parse_date
 from app.engine.lead_time import LeadTimeModel, fit_lead_time_model
+from app.engine.ml_lead_time import MLPOArrivalModel, fit_ml_arrival_model
 from app.engine.point_in_time import PointInTimeState, build_as_of_state
 
 
@@ -216,16 +217,23 @@ def score_month(
     include_cancelled: bool = False,
     reconcile_missing_snapshots: bool = True,
     naive_mode: bool = False,
+    use_ml: bool = True,
     gamma: float = 0.22,
     overrides: WhatIfOverrides | None = None,
     precomputed_state: PointInTimeState | None = None,
     precomputed_lt: LeadTimeModel | None = None,
+    precomputed_ml: MLPOArrivalModel | None = None,
 ) -> ScoringResult:
     """Run point-in-time Plan Readiness scoring for `month` as of `as_of_date`."""
     state = precomputed_state or build_as_of_state(
         ds, as_of_date, reconcile_missing_snapshots=reconcile_missing_snapshots
     )
     lt = precomputed_lt or fit_lead_time_model(ds, as_of_date)
+    ml_model = (
+        precomputed_ml
+        if precomputed_ml is not None
+        else (fit_ml_arrival_model(ds, as_of_date, lt) if (use_ml and not naive_mode) else None)
+    )
 
     extra_stock, supply_pools = _open_po_supply_records(state, ds, lt, overrides)
     iqc_pool: dict[tuple[str, str], list[dict]] = supply_pools["iqc"]
@@ -445,15 +453,28 @@ def score_month(
 
                         # Adjust target date by any What-If expedite days
                         eff_target_d = cutoff_d + timedelta(days=item["expedite_days"])
-                        p_po, est_eta = lt.estimate_open_po_prob(
-                            vendor_id=item["vendor_id"],
-                            is_approved=item["is_approved"],
-                            created_date=item["created_date"],
-                            approved_date=item["approved_date"],
-                            target_date=eff_target_d.isoformat(),
-                            promised_date=item["promised_date"],
-                            naive_mode=naive_mode,
+                        was_mutated = bool(
+                            overrides
+                            and (
+                                item["po_id"] in overrides.approve_po_ids
+                                or item["expedite_days"] > 0
+                            )
                         )
+                        if ml_model is not None and ml_model.metrics.available and not was_mutated:
+                            p_po, est_eta = ml_model.estimate_po_line_prob(
+                                item["po_line_id"],
+                                eff_target_d.isoformat(),
+                            )
+                        else:
+                            p_po, est_eta = lt.estimate_open_po_prob(
+                                vendor_id=item["vendor_id"],
+                                is_approved=item["is_approved"],
+                                created_date=item["created_date"],
+                                approved_date=item["approved_date"],
+                                target_date=eff_target_d.isoformat(),
+                                promised_date=item["promised_date"],
+                                naive_mode=naive_mode,
+                            )
                         po_exp += take_po * p_po
                         if item["is_approved"]:
                             has_approved_po = True
@@ -662,7 +683,11 @@ def score_month(
         horizon=horizon,
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
-        model_mode="naive_v1" if naive_mode else "calibrated_v2",
+        model_mode=(
+            "naive_v1"
+            if naive_mode
+            else ("ml_v3" if (ml_model is not None and ml_model.metrics.available) else "calibrated_v2")
+        ),
         snapshot_anchor_date=state.snapshot_anchor_date,
         planned_qty=tot_planned,
         actual_built_qty=tot_actual,

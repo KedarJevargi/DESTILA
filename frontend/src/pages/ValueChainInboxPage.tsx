@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, PhoneCall, Search } from "lucide-react";
-import { api, fmtINR, fmtNum } from "../api/client";
+import { ChevronDown, ChevronRight, Download, ExternalLink, PhoneCall, Search } from "lucide-react";
+import { api, downloadCsv, fmtINR, fmtNum } from "../api/client";
+import { PoSupplierDrawer } from "../components/PoSupplierDrawer";
 import type { VCIItem, VCIResponse } from "../types";
 
-export function ValueChainInboxPage() {
+const INBOX_OWNER_STORAGE_KEY = "destila_inbox_owner";
+
+interface Props {
+  asOfDate: string;
+  onJumpToOrder: (soId: string) => void;
+}
+
+export function ValueChainInboxPage({ asOfDate, onJumpToOrder }: Props) {
   const [viewMode, setViewMode] = useState<"ceo" | "buyer">("ceo");
   const [displayMode, setDisplayMode] = useState<"tree" | "table">("tree");
   const [stage, setStage] = useState<string>("");
-  const [owner, setOwner] = useState<string>("");
+  const [owner, setOwner] = useState<string>(() => localStorage.getItem(INBOX_OWNER_STORAGE_KEY) || "");
   const [severity, setSeverity] = useState<string>("");
   const [customer, setCustomer] = useState<string>("");
   const [vendor, setVendor] = useState<string>("");
@@ -17,6 +25,44 @@ export function ValueChainInboxPage() {
   const [hideFalseShorts, setHideFalseShorts] = useState<boolean>(false);
   const [data, setData] = useState<VCIResponse | null>(null);
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
+  const [drawerPo, setDrawerPo] = useState<{ poId: string; targetDate?: string } | null>(null);
+
+  const handleChangeOwner = (nextOwner: string) => {
+    setOwner(nextOwner);
+    if (nextOwner) {
+      localStorage.setItem(INBOX_OWNER_STORAGE_KEY, nextOwner);
+    } else {
+      localStorage.removeItem(INBOX_OWNER_STORAGE_KEY);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (!data) return;
+    downloadCsv(
+      `destila_inbox_${month || "all"}.csv`,
+      ["Severity", "Customer", "SO", "DueDate", "FG", "BuildDate", "PlannedQty", "RM", "RMName", "Need", "Usable", "Stage", "Owner", "DaysInStage", "Vendor", "PO", "ValueAtRisk", "RootCause"],
+      data.items.map((r) => [
+        r.severity,
+        r.customer,
+        r.so_id,
+        r.so_due_date,
+        r.fg_code,
+        r.build_date,
+        r.planned_qty,
+        r.rm_code,
+        r.rm_name,
+        r.qty_needed,
+        r.qty_usable,
+        r.stage,
+        r.owner,
+        r.days_in_stage,
+        r.vendor,
+        r.po_id,
+        r.value_at_risk,
+        r.root_cause,
+      ])
+    );
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -143,7 +189,9 @@ export function ValueChainInboxPage() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>Value Chain Inbox</h2>
-              <span className="badge badge-brand">518 Open Blockers</span>
+              <span className="badge badge-brand">
+                {data ? `${fmtNum(data.total_rows)} Blockers` : "Loading..."}
+              </span>
             </div>
             <div style={{ fontSize: 13, color: "var(--muted)" }}>
               Replaces Excel scrolling with live CEO risk views, Buyer supplier-call queues, and expandable Customer → SO → FG → RM trees.
@@ -164,6 +212,9 @@ export function ValueChainInboxPage() {
               onClick={() => setViewMode("buyer")}
             >
               Buyer Call Queue
+            </button>
+            <button type="button" className="btn btn-sm" onClick={handleExportCsv} disabled={!data}>
+              <Download size={13} /> Export CSV
             </button>
           </div>
         </div>
@@ -214,7 +265,7 @@ export function ValueChainInboxPage() {
             />
           </div>
 
-          <select className="ctrl-select" value={owner} onChange={(e) => setOwner(e.target.value)}>
+          <select className="ctrl-select" value={owner} onChange={(e) => handleChangeOwner(e.target.value)}>
             <option value="">All Owners ({data?.facets.owners.length || 0})</option>
             {data?.facets.owners.map((o) => (
               <option key={o} value={o}>
@@ -262,7 +313,7 @@ export function ValueChainInboxPage() {
             className="btn btn-sm"
             onClick={() => {
               setStage("");
-              setOwner("");
+              handleChangeOwner("");
               setSeverity("");
               setCustomer("");
               setVendor("");
@@ -373,7 +424,7 @@ export function ValueChainInboxPage() {
                   <tr
                     key={o.owner}
                     className={`clickable ${owner === o.owner ? "row-selected" : ""}`}
-                    onClick={() => setOwner(owner === o.owner ? "" : o.owner)}
+                    onClick={() => handleChangeOwner(owner === o.owner ? "" : o.owner)}
                   >
                     <td style={{ fontWeight: 600 }}>{o.owner}</td>
                     <td className="text-right num" style={{ color: "var(--danger)" }}>
@@ -404,7 +455,7 @@ export function ValueChainInboxPage() {
                   key={o}
                   type="button"
                   className={`pill-btn ${owner === o ? "brand-active" : ""}`}
-                  onClick={() => setOwner(owner === o ? "" : o)}
+                  onClick={() => handleChangeOwner(owner === o ? "" : o)}
                 >
                   {o}
                 </button>
@@ -447,8 +498,23 @@ export function ValueChainInboxPage() {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{vc.vendor}</div>
-                      <div className="mono" style={{ fontSize: 12, color: "var(--muted)" }}>
-                        {vc.po_id} ({vc.problems_count} parts)
+                      <div className="mono" style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        {vc.po_id.startsWith("PO-") ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "1px 6px", fontSize: 11.5 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDrawerPo({ poId: vc.po_id });
+                            }}
+                          >
+                            {vc.po_id}
+                          </button>
+                        ) : (
+                          <span>{vc.po_id}</span>
+                        )}
+                        <span>({vc.problems_count} parts)</span>
                       </div>
                     </td>
                     <td>{vc.owner}</td>
@@ -537,6 +603,19 @@ export function ValueChainInboxPage() {
                                 <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
                                   Due {o.so_due_date} · SO Val {fmtINR(o.so_value)}
                                 </span>
+                                {!o.is_cancelled && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    style={{ padding: "1px 7px", fontSize: 11 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onJumpToOrder(o.so_id);
+                                    }}
+                                  >
+                                    <ExternalLink size={11} /> Drill-Down
+                                  </button>
+                                )}
                                 {o.is_cancelled && <span className="badge badge-danger">Cancelled SO</span>}
                               </div>
                               <span className="num" style={{ fontWeight: 600 }}>
@@ -610,7 +689,19 @@ export function ValueChainInboxPage() {
                                                   <td style={{ fontSize: 12.5 }}>
                                                     {rm.root_cause}
                                                     {rm.vendor && ` · ${rm.vendor}`}
-                                                    {rm.po_id && <span className="mono"> ({rm.po_id})</span>}
+                                                    {rm.po_id && (
+                                                      <>
+                                                        {" "}
+                                                        <button
+                                                          type="button"
+                                                          className="btn btn-sm"
+                                                          style={{ padding: "1px 6px", fontSize: 11 }}
+                                                          onClick={() => setDrawerPo({ poId: rm.po_id!, targetDate: f.build_date })}
+                                                        >
+                                                          <span className="mono">{rm.po_id}</span>
+                                                        </button>
+                                                      </>
+                                                    )}
                                                   </td>
                                                   <td>
                                                     <span
@@ -684,9 +775,22 @@ export function ValueChainInboxPage() {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{r.customer}</div>
-                      <div className="mono" style={{ fontSize: 12 }}>
-                        {r.so_id} (due {r.so_due_date})
-                        {r.is_cancelled_so && <span className="badge badge-danger" style={{ marginLeft: 4 }}>Cancelled</span>}
+                      <div className="mono" style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        {!r.is_cancelled_so ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: "1px 6px", fontSize: 11 }}
+                            onClick={() => onJumpToOrder(r.so_id)}
+                            title="Inspect in Order & SKU Drill-Down"
+                          >
+                            {r.so_id}
+                          </button>
+                        ) : (
+                          <span>{r.so_id}</span>
+                        )}
+                        <span style={{ color: "var(--muted)" }}>(due {r.so_due_date})</span>
+                        {r.is_cancelled_so && <span className="badge badge-danger">Cancelled</span>}
                       </div>
                     </td>
                     <td>
@@ -713,8 +817,17 @@ export function ValueChainInboxPage() {
                     <td>{r.owner}</td>
                     <td className="text-right num">{r.days_in_stage}d</td>
                     <td style={{ fontSize: 12 }}>
-                      {r.vendor || "—"}
-                      {r.po_id && <div className="mono">{r.po_id}</div>}
+                      <div>{r.vendor || "—"}</div>
+                      {r.po_id && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: "1px 6px", fontSize: 11, marginTop: 2 }}
+                          onClick={() => setDrawerPo({ poId: r.po_id!, targetDate: r.build_date })}
+                        >
+                          <span className="mono">{r.po_id}</span>
+                        </button>
+                      )}
                     </td>
                     <td className="text-right num" style={{ fontWeight: 600 }}>
                       {fmtINR(r.value_at_risk)}
@@ -726,6 +839,13 @@ export function ValueChainInboxPage() {
           </div>
         </div>
       )}
+
+      <PoSupplierDrawer
+        poId={drawerPo?.poId || null}
+        asOfDate={asOfDate}
+        targetDate={drawerPo?.targetDate}
+        onClose={() => setDrawerPo(null)}
+      />
     </div>
   );
 }

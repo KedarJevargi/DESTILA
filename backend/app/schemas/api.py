@@ -50,6 +50,7 @@ class OrderReadinessItem(BaseModel):
     products_count: int
     primary_bottleneck_stage: str
     primary_bottleneck_rm: str | None
+    full_ship_prob_pct: float = 0.0
 
 
 class RMDetailSchema(BaseModel):
@@ -154,6 +155,47 @@ class StageBreakdownItem(BaseModel):
     value_at_risk: float
 
 
+class MonteCarloSchema(BaseModel):
+    n_simulations: int
+    p10_readiness_units_pct: float
+    p50_readiness_units_pct: float
+    p90_readiness_units_pct: float
+    p10_var_inr: float
+    p50_var_inr: float
+    p90_var_inr: float
+
+
+class VendorDriftAlertSchema(BaseModel):
+    vendor_id: str
+    vendor_name: str
+    lane: str
+    status: str
+    baseline_median_days: float
+    recent_median_days: float
+    lead_time_delta_days: float
+    lead_time_z_score: float
+    baseline_rej_pct: float
+    recent_rej_pct: float
+    rej_delta_pp: float
+    recent_receipts_count: int
+    active_open_pos: int
+
+
+class ChaseBundleSchema(BaseModel):
+    bundle_id: str
+    title: str
+    so_id: str
+    customer_name: str
+    fg_code: str
+    fg_name: str
+    action_ids: list[str]
+    action_titles: list[str]
+    owners: list[str]
+    bundle_unlock_units: float
+    bundle_unlock_value_inr: float
+    what_if_preset: dict
+
+
 class MonthScoreResponse(BaseModel):
     as_of_date: str
     month: str
@@ -181,6 +223,10 @@ class MonthScoreResponse(BaseModel):
     orders: list[OrderReadinessItem]
     stage_breakdown: list[StageBreakdownItem]
     top_chase_actions: list[ChaseActionSchema]
+    top_bundles: list[ChaseBundleSchema] = Field(default_factory=list)
+    monte_carlo: MonteCarloSchema | None = None
+    drift_alerts: list[VendorDriftAlertSchema] = Field(default_factory=list)
+    ml_metrics: dict = Field(default_factory=dict)
 
 
 class ChaseListResponse(BaseModel):
@@ -190,6 +236,7 @@ class ChaseListResponse(BaseModel):
     owners: list[str]
     stages: list[str]
     actions: list[ChaseActionSchema]
+    bundles: list[ChaseBundleSchema] = Field(default_factory=list)
 
 
 class ExtraStockInput(BaseModel):
@@ -204,6 +251,7 @@ class WhatIfRequest(BaseModel):
     horizon: str = "within_month"
     include_cancelled: bool = False
     reconcile_missing_snapshots: bool = True
+    use_ml: bool = True
     mark_po_arrived: list[str] = Field(default_factory=list)
     expedite_po_days: dict[str, int] = Field(default_factory=dict)
     approve_po_ids: list[str] = Field(default_factory=list)
@@ -248,9 +296,11 @@ class BacktestOrderComparisonSchema(BaseModel):
     stock_only_qty: float
     v1_naive_pred_qty: float
     v2_calibrated_pred_qty: float
+    v3_ml_pred_qty: float
     actual_built_qty: float
     actual_spillover_qty: float
     error_v2_units: float
+    error_v3_units: float
     attribution: str
 
 
@@ -269,6 +319,8 @@ class BacktestResponse(BaseModel):
     v1_naive_pct: float
     v2_calibrated_pred_qty: float
     v2_calibrated_pct: float
+    v3_ml_pred_qty: float
+    v3_ml_pct: float
     v2_exact_day_pred_pct: float
     actual_matched_qty: float
     actual_matched_pct: float
@@ -281,8 +333,11 @@ class BacktestResponse(BaseModel):
     ex_post_supply_ceiling_pct: float
     v1_order_mae_units: float
     v2_order_mae_units: float
+    v3_order_mae_units: float
     v1_order_mae_pct: float
     v2_order_mae_pct: float
+    v3_order_mae_pct: float
+    ml_metrics: dict
     spillover_items: list[dict]
     comparisons: list[BacktestOrderComparisonSchema]
 

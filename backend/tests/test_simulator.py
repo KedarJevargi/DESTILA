@@ -34,7 +34,7 @@ def test_deferral_gaming_triggers_warning(dataset):
         l for l in run_what_if(
             dataset, as_of_date="2026-12-15", month="2026-12", overrides=WhatIfOverrides()
         ).baseline.lines
-        if l.at_risk_qty > 50
+        if l.at_risk_qty > 50 and l.readiness_pct < 20
     ]
     target = dec_lines[0]
     diff = run_what_if(

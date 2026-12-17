@@ -54,6 +54,7 @@ export interface OrderReadinessItem {
   products_count: number;
   primary_bottleneck_stage: string;
   primary_bottleneck_rm: string | null;
+  full_ship_prob_pct: number;
 }
 
 export interface StageBreakdownItem {
@@ -99,6 +100,47 @@ export interface ChaseAction {
   what_if_preset: WhatIfPreset;
 }
 
+export interface ChaseBundle {
+  bundle_id: string;
+  title: string;
+  so_id: string;
+  customer_name: string;
+  fg_code: string;
+  fg_name: string;
+  action_ids: string[];
+  action_titles: string[];
+  owners: string[];
+  bundle_unlock_units: number;
+  bundle_unlock_value_inr: number;
+  what_if_preset: WhatIfPreset;
+}
+
+export interface MonteCarloSummary {
+  n_simulations: number;
+  p10_readiness_units_pct: number;
+  p50_readiness_units_pct: number;
+  p90_readiness_units_pct: number;
+  p10_var_inr: number;
+  p50_var_inr: number;
+  p90_var_inr: number;
+}
+
+export interface VendorDriftAlert {
+  vendor_id: string;
+  vendor_name: string;
+  lane: string;
+  status: string;
+  baseline_median_days: number;
+  recent_median_days: number;
+  lead_time_delta_days: number;
+  lead_time_z_score: number;
+  baseline_rej_pct: number;
+  recent_rej_pct: number;
+  rej_delta_pp: number;
+  recent_receipts_count: number;
+  active_open_pos: number;
+}
+
 export interface MonthScoreResponse {
   as_of_date: string;
   month: string;
@@ -126,6 +168,14 @@ export interface MonthScoreResponse {
   orders: OrderReadinessItem[];
   stage_breakdown: StageBreakdownItem[];
   top_chase_actions: ChaseAction[];
+  top_bundles: ChaseBundle[];
+  monte_carlo: MonteCarloSummary | null;
+  drift_alerts: VendorDriftAlert[];
+  ml_metrics: {
+    training_samples?: number;
+    train_brier?: number;
+    feature_importances?: { feature: string; label: string; weight_pct: number }[];
+  };
 }
 
 export interface RMDetail {
@@ -194,6 +244,13 @@ export interface PlanLine {
   rm_details: RMDetail[];
 }
 
+export interface MLFeatureDriver {
+  feature: string;
+  label: string;
+  value_display: string;
+  impact_pct: number;
+}
+
 export interface PODetailResponse {
   po_id: string;
   so_id: string;
@@ -211,6 +268,8 @@ export interface PODetailResponse {
     historical_median_cycle_days: number;
     historical_late_pct: number;
     historical_yield_pct: number;
+    drift_status?: string;
+    drift_delta_days?: number;
   };
   lines: {
     po_line_id: string;
@@ -223,6 +282,9 @@ export interface PODetailResponse {
     qty_passed_as_of: number;
     qty_rejected_as_of: number;
     open_qty: number;
+    ml_arrival_prob_pct?: number;
+    ml_target_date?: string;
+    ml_drivers?: MLFeatureDriver[];
     receipts: {
       receipt_id: string;
       gate_date: string | null;
@@ -243,6 +305,7 @@ export interface ChaseListResponse {
   owners: string[];
   stages: string[];
   actions: ChaseAction[];
+  bundles: ChaseBundle[];
 }
 
 export interface WhatIfOptionsResponse {
@@ -283,6 +346,7 @@ export interface WhatIfRequest {
   horizon: string;
   include_cancelled: boolean;
   reconcile_missing_snapshots: boolean;
+  use_ml: boolean;
   mark_po_arrived: string[];
   expedite_po_days: Record<string, number>;
   approve_po_ids: string[];
@@ -354,6 +418,8 @@ export interface BacktestResponse {
   v1_naive_pct: number;
   v2_calibrated_pred_qty: number;
   v2_calibrated_pct: number;
+  v3_ml_pred_qty: number;
+  v3_ml_pct: number;
   v2_exact_day_pred_pct: number;
   actual_matched_qty: number;
   actual_matched_pct: number;
@@ -366,8 +432,16 @@ export interface BacktestResponse {
   ex_post_supply_ceiling_pct: number;
   v1_order_mae_units: number;
   v2_order_mae_units: number;
+  v3_order_mae_units: number;
   v1_order_mae_pct: number;
   v2_order_mae_pct: number;
+  v3_order_mae_pct: number;
+  ml_metrics: {
+    training_samples?: number;
+    positive_rate?: number;
+    train_brier?: number;
+    feature_importances?: { feature: string; label: string; weight_pct: number }[];
+  };
   spillover_items: {
     so_id: string;
     customer_name: string;
@@ -384,9 +458,11 @@ export interface BacktestResponse {
     stock_only_qty: number;
     v1_naive_pred_qty: number;
     v2_calibrated_pred_qty: number;
+    v3_ml_pred_qty: number;
     actual_built_qty: number;
     actual_spillover_qty: number;
     error_v2_units: number;
+    error_v3_units: number;
     attribution: string;
   }[];
 }

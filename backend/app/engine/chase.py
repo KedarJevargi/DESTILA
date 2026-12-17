@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from app.engine.dataset import FactoryDataset
+from app.engine.ml_lead_time import fit_ml_arrival_model
 from app.engine.scorer import ScoringResult, WhatIfOverrides, score_month
 
 
@@ -34,6 +35,22 @@ class ChaseAction:
     standalone_unlock_units: float
     standalone_unlock_value_inr: float
     co_blockers_count: int
+    what_if_preset: dict
+
+
+@dataclass
+class ChaseBundle:
+    bundle_id: str
+    title: str
+    so_id: str
+    customer_name: str
+    fg_code: str
+    fg_name: str
+    action_ids: list[str]
+    action_titles: list[str]
+    owners: list[str]
+    bundle_unlock_units: float
+    bundle_unlock_value_inr: float
     what_if_preset: dict
 
 
@@ -237,6 +254,13 @@ def build_chase_list(
         key=lambda x: (-x["exposed_value"], -x["exposed_units"], x["earliest_build_date"]),
     )
 
+    # Precompute ML model once if needed for simulations
+    ml_model = (
+        fit_ml_arrival_model(ds, res.as_of_date, res.lead_time_model)
+        if res.model_mode == "ml_v3"
+        else None
+    )
+
     actions: list[ChaseAction] = []
     for idx, g in enumerate(sorted_items):
         unlock_u = 0.0
@@ -260,9 +284,11 @@ def build_chase_list(
                 include_cancelled=res.include_cancelled,
                 reconcile_missing_snapshots=res.reconcile_missing_snapshots,
                 naive_mode=(res.model_mode == "naive_v1"),
+                use_ml=(res.model_mode == "ml_v3"),
                 overrides=ov,
                 precomputed_state=res.pit_state,
                 precomputed_lt=res.lead_time_model,
+                precomputed_ml=ml_model,
             )
             unlock_u = max(0.0, sim.expected_buildable_qty - res.expected_buildable_qty)
             unlock_v = max(0.0, sim.expected_value - res.expected_value)
@@ -309,3 +335,100 @@ def build_chase_list(
         key=lambda a: (-a.standalone_unlock_value_inr, -a.exposed_value_inr, -a.exposed_units, a.earliest_build_date)
     )
     return actions
+
+
+def build_chase_bundles(
+    ds: FactoryDataset,
+    res: ScoringResult,
+    actions: list[ChaseAction],
+    *,
+    max_bundles: int = 5,
+) -> list[ChaseBundle]:
+    """Identify minimal multi-action bundles that unlock co-blocked order-FG kits together."""
+    by_sf: dict[tuple[str, str], list[ChaseAction]] = defaultdict(list)
+    for a in actions:
+        if a.what_if_preset and a.action_type not in ("hygiene_cancel", "hygiene_orphan_fg"):
+            by_sf[(a.so_id, a.fg_code)].append(a)
+
+    # Focus on co-blocked order-FGs with 2..4 actionable blockers & high exposed value
+    candidates = [
+        (k, acts)
+        for k, acts in by_sf.items()
+        if 2 <= len(acts) <= 5
+    ]
+    candidates.sort(key=lambda kv: -sum(a.exposed_value_inr for a in kv[1]))
+
+    ml_model = (
+        fit_ml_arrival_model(ds, res.as_of_date, res.lead_time_model)
+        if res.model_mode == "ml_v3"
+        else None
+    )
+
+    bundles: list[ChaseBundle] = []
+    for (so_id, fg_code), acts in candidates[:10]:
+        top_acts = sorted(acts, key=lambda a: -a.exposed_value_inr)[:3]
+        merged_mark: set[str] = set()
+        merged_app_po: set[str] = set()
+        merged_app_bom: set[str] = set()
+        merged_extra: dict[tuple[str, str], float] = {}
+
+        for a in top_acts:
+            p = a.what_if_preset
+            merged_mark.update(p.get("mark_po_arrived", []))
+            merged_app_po.update(p.get("approve_po_ids", []))
+            merged_app_bom.update(p.get("approve_bom_fgs", []))
+            for e in p.get("extra_stock", []):
+                ek = (e["so_id"], e["rm_code"])
+                merged_extra[ek] = merged_extra.get(ek, 0.0) + float(e["qty"])
+
+        ov = WhatIfOverrides(
+            mark_po_arrived=merged_mark,
+            approve_po_ids=merged_app_po,
+            approve_bom_fgs=merged_app_bom,
+            extra_stock=merged_extra,
+        )
+        sim = score_month(
+            ds,
+            as_of_date=res.as_of_date,
+            month=res.month,
+            horizon=res.horizon,
+            include_cancelled=res.include_cancelled,
+            reconcile_missing_snapshots=res.reconcile_missing_snapshots,
+            naive_mode=(res.model_mode == "naive_v1"),
+            use_ml=(res.model_mode == "ml_v3"),
+            overrides=ov,
+            precomputed_state=res.pit_state,
+            precomputed_lt=res.lead_time_model,
+            precomputed_ml=ml_model,
+        )
+        u_gain = max(0.0, sim.expected_buildable_qty - res.expected_buildable_qty)
+        v_gain = max(0.0, sim.expected_value - res.expected_value)
+        best_single_v = max((a.standalone_unlock_value_inr for a in top_acts), default=0.0)
+        # Keep bundles that unlock materially more than any individual action alone
+        if v_gain > best_single_v + 50000:
+            bundles.append(
+                ChaseBundle(
+                    bundle_id=f"bundle::{so_id}::{fg_code}",
+                    title=f"Unlock {so_id} · {fg_code} ({len(top_acts)} co-blockers)",
+                    so_id=so_id,
+                    customer_name=top_acts[0].customer_name,
+                    fg_code=fg_code,
+                    fg_name=top_acts[0].fg_name,
+                    action_ids=[a.action_id for a in top_acts],
+                    action_titles=[a.title for a in top_acts],
+                    owners=sorted({a.owner_name for a in top_acts}),
+                    bundle_unlock_units=round(u_gain, 1),
+                    bundle_unlock_value_inr=round(v_gain, 0),
+                    what_if_preset={
+                        "mark_po_arrived": sorted(merged_mark),
+                        "approve_po_ids": sorted(merged_app_po),
+                        "approve_bom_fgs": sorted(merged_app_bom),
+                        "extra_stock": [
+                            {"so_id": k[0], "rm_code": k[1], "qty": q} for k, q in merged_extra.items()
+                        ],
+                    },
+                )
+            )
+
+    bundles.sort(key=lambda b: -b.bundle_unlock_value_inr)
+    return bundles[:max_bundles]

@@ -6,12 +6,21 @@ import type { PODetailResponse } from "../types";
 interface Props {
   poId: string | null;
   asOfDate: string;
+  targetDate?: string;
   onClose: () => void;
 }
 
-export function PoSupplierDrawer({ poId, asOfDate, onClose }: Props) {
+export function PoSupplierDrawer({ poId, asOfDate, targetDate, onClose }: Props) {
   const [data, setData] = useState<PODetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    if (poId) window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [poId, onClose]);
 
   useEffect(() => {
     if (!poId) {
@@ -21,7 +30,7 @@ export function PoSupplierDrawer({ poId, asOfDate, onClose }: Props) {
     let cancelled = false;
     setError(null);
     api
-      .poDetail(poId, asOfDate)
+      .poDetail(poId, asOfDate, targetDate)
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -31,7 +40,7 @@ export function PoSupplierDrawer({ poId, asOfDate, onClose }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [poId, asOfDate]);
+  }, [poId, asOfDate, targetDate]);
 
   if (!poId) return null;
 
@@ -44,45 +53,64 @@ export function PoSupplierDrawer({ poId, asOfDate, onClose }: Props) {
             <h2 style={{ margin: "2px 0 0", fontSize: 22 }}>{poId}</h2>
           </div>
           <button type="button" className="btn" onClick={onClose} aria-label="Close drawer">
-            <X size={16} /> Close
+            <X size={16} /> Close (Esc)
           </button>
         </div>
 
         {error && <div className="callout-warn">{error}</div>}
-        {!data && !error && <div style={{ color: "var(--muted)" }}>Loading PO details...</div>}
+        {!data && !error && <div className="skeleton-box" />}
 
         {data && (
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <div className="grid g2">
               <div className="card" style={{ padding: 14 }}>
-                <div className="card-title">Purchase Order</div>
+                <div className="card-title">Purchase Order Timeline</div>
                 <div>
                   Status:{" "}
                   <span className={`badge ${data.status === "approved" ? "badge-ok" : "badge-danger"}`}>
                     {data.status}
-                  </span>
+                  </span>{" "}
+                  <span className="badge badge-neutral">{data.age_days}d age</span>
                 </div>
-                <div style={{ marginTop: 6, fontSize: 13 }}>
+                <div style={{ marginTop: 8, fontSize: 13 }}>
                   Order: <b className="mono">{data.so_id}</b> · Buyer: <b>{data.buyer_name}</b>
                 </div>
-                <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-                  Created: <span className="mono">{data.created_at}</span>
-                  <br />
-                  Approved: <span className="mono">{data.approved_at || "Not approved yet"}</span>
-                  <br />
-                  Age: <b>{data.age_days} days</b> · Billing: {data.currency}
+                <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+                  <div>
+                    <span className="ctrl-label">1. Created:</span>{" "}
+                    <span className="mono">{data.created_at}</span>
+                  </div>
+                  <div>
+                    <span className="ctrl-label">2. Approved:</span>{" "}
+                    <span className="mono">{data.approved_at || "Awaiting approval"}</span>
+                  </div>
+                  <div>
+                    <span className="ctrl-label">3. Billing:</span> {data.currency}
+                  </div>
                 </div>
               </div>
 
               <div className="card" style={{ padding: 14 }}>
-                <div className="card-title">Supplier Reliability (learned &lt; {asOfDate})</div>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{data.vendor.name}</div>
-                <div style={{ fontSize: 12.5, color: "var(--muted)", marginBottom: 8 }}>
+                <div className="card-title">Supplier Reliability (&lt; {asOfDate})</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontWeight: 700, fontSize: 15 }}>{data.vendor.name}</span>
+                  {data.vendor.drift_status && data.vendor.drift_status !== "Stable" && (
+                    <span
+                      className={`badge ${
+                        data.vendor.drift_status === "Improving" ? "badge-ok" : "badge-danger"
+                      }`}
+                    >
+                      {data.vendor.drift_status}{" "}
+                      {data.vendor.drift_delta_days ? `(${data.vendor.drift_delta_days > 0 ? "+" : ""}${data.vendor.drift_delta_days}d)` : ""}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12.5, color: "var(--muted)", margin: "4px 0 10px" }}>
                   {data.vendor.country} · {data.vendor.lane}
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <span className="badge badge-neutral">
-                    Med Lead: {data.vendor.historical_median_cycle_days}d
+                    Med Cycle: {data.vendor.historical_median_cycle_days}d
                   </span>
                   <span className="badge badge-warn">
                     Late vs Promised: {fmtPct(data.vendor.historical_late_pct)}
@@ -112,12 +140,62 @@ export function PoSupplierDrawer({ poId, asOfDate, onClose }: Props) {
                   Promised: <span className="mono">{ln.promised_date}</span>
                   {ln.promised_before_approved && (
                     <span className="badge badge-warn" style={{ marginLeft: 8 }}>
-                      Promised &lt; Approved anomaly
+                      Promised &lt; Approved
                     </span>
                   )}
                   {" · "}Received: <b>{fmtNum(ln.qty_received_as_of)}</b> · QC Passed:{" "}
                   <b>{fmtNum(ln.qty_passed_as_of)}</b> · Rejected: <b>{fmtNum(ln.qty_rejected_as_of)}</b>
                 </div>
+
+                {ln.ml_arrival_prob_pct !== undefined && ln.open_qty > 0 && (
+                  <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: "var(--s2)" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <span className="ctrl-label">
+                        ML Arrival Odds by {ln.ml_target_date}
+                      </span>
+                      <span
+                        className={`badge ${
+                          ln.ml_arrival_prob_pct >= 70
+                            ? "badge-ok"
+                            : ln.ml_arrival_prob_pct >= 40
+                              ? "badge-warn"
+                              : "badge-danger"
+                        }`}
+                      >
+                        {ln.ml_arrival_prob_pct.toFixed(1)}%
+                      </span>
+                    </div>
+                    {ln.ml_drivers && ln.ml_drivers.length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        {ln.ml_drivers.map((drv) => (
+                          <div
+                            key={drv.feature}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: 12,
+                              alignItems: "center",
+                            }}
+                          >
+                            <span>
+                              {drv.label} (<b className="mono">{drv.value_display}</b>)
+                            </span>
+                            <span
+                              className="num"
+                              style={{
+                                fontWeight: 700,
+                                color: drv.impact_pct >= 0 ? "var(--ok)" : "var(--danger)",
+                              }}
+                            >
+                              {drv.impact_pct >= 0 ? "+" : ""}
+                              {drv.impact_pct.toFixed(1)} pp
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {ln.receipts.length > 0 && (
                   <table className="data-table" style={{ marginTop: 10 }}>

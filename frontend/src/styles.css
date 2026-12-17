@@ -458,6 +458,48 @@ table.data-table tr.totals-row td {
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.16);
 }
 
+.popover-anchor {
+  position: relative;
+  display: inline-block;
+}
+
+.popover-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 45;
+  width: 310px;
+  background: var(--s1);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--hair2);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diagnosis-box {
+  background: #fdf6f2;
+  border-left: 3px solid var(--brand);
+  border-radius: 0 10px 10px 0;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  margin-bottom: 12px;
+}
+
+.skeleton-box {
+  background: linear-gradient(90deg, #eceae6 25%, #f5f4f1 50%, #eceae6 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite;
+  border-radius: 12px;
+  height: 96px;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 @media (max-width: 960px) {
   .g4,
   .g3,

@@ -30,6 +30,7 @@ def run_what_if(
     horizon: str = "within_month",
     include_cancelled: bool = False,
     reconcile_missing_snapshots: bool = True,
+    use_ml: bool = True,
     overrides: WhatIfOverrides,
 ) -> SimulationDiff:
     """Evaluate a non-destructive What-If scenario against the baseline score."""
@@ -40,6 +41,7 @@ def run_what_if(
         horizon=horizon,
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
+        use_ml=use_ml,
     )
     scenario = score_month(
         ds,
@@ -48,6 +50,7 @@ def run_what_if(
         horizon=horizon,
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
+        use_ml=use_ml,
         overrides=overrides,
         precomputed_state=baseline.pit_state,
         precomputed_lt=baseline.lead_time_model,

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, Filter, Package } from "lucide-react";
+import { ChevronRight, Package, Search } from "lucide-react";
 import { api, fmtINR, fmtNum, fmtPct, monthLabel } from "../api/client";
 import { PoSupplierDrawer } from "../components/PoSupplierDrawer";
 import type { MonthScoreResponse, PlanLine } from "../types";
+
+type QuickFilter = "all" | "blocked" | "critical" | "past_due" | "ready";
 
 interface Props {
   score: MonthScoreResponse | null;
@@ -11,8 +13,28 @@ interface Props {
   horizon: string;
   includeCancelled: boolean;
   reconcileStock: boolean;
+  useMl: boolean;
   initialDay: string | null;
   initialOrder: string | null;
+}
+
+function buildDiagnosis(line: PlanLine): string {
+  if (line.at_risk_qty <= 0.5) {
+    return `On track: ${fmtNum(line.expected_buildable_qty)} of ${fmtNum(line.planned_qty)} units are covered by existing builds, stores stock, or high-confidence incoming supply.`;
+  }
+  const primary = line.rm_details.find((r) => r.is_bottleneck) || line.rm_details[0];
+  const coBlockers = line.rm_details.filter((r) => r.expected_cov < 0.95 && r.rm_code !== primary?.rm_code);
+  if (!primary) {
+    return `${fmtNum(line.at_risk_qty)} units (${fmtINR(line.value_at_risk)}) remain at risk in stage ${line.primary_bottleneck_stage}.`;
+  }
+  const vendorPart = primary.primary_vendor_name
+    ? ` (${primary.primary_po_id ? `${primary.primary_po_id} · ` : ""}${primary.primary_vendor_name}, ${fmtPct(primary.p_ready * 100)} arrival probability)`
+    : "";
+  const coPart =
+    coBlockers.length > 0
+      ? ` + ${coBlockers.length} co-blocker${coBlockers.length > 1 ? "s" : ""} (${coBlockers.slice(0, 2).map((c) => c.rm_code).join(", ")})`
+      : "";
+  return `Blocked primarily by ${primary.rm_code} (${primary.rm_name}) in ${primary.stage}${vendorPart} — short ${fmtNum(primary.shortfall_to_stock)} units against store stock${coPart}.`;
 }
 
 export function ExplorerPage({
@@ -22,12 +44,14 @@ export function ExplorerPage({
   horizon,
   includeCancelled,
   reconcileStock,
+  useMl,
   initialDay,
   initialOrder,
 }: Props) {
   const [selectedDay, setSelectedDay] = useState<string>(initialDay || "");
   const [selectedOrder, setSelectedOrder] = useState<string>(initialOrder || "");
-  const [onlyBlocked, setOnlyBlocked] = useState<boolean>(false);
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [lines, setLines] = useState<PlanLine[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
@@ -51,6 +75,7 @@ export function ExplorerPage({
         horizon,
         include_cancelled: includeCancelled,
         reconcile_missing_snapshots: reconcileStock,
+        use_ml: useMl,
         build_date: selectedDay || undefined,
         so_id: selectedOrder || undefined,
       })
@@ -70,12 +95,26 @@ export function ExplorerPage({
     return () => {
       cancelled = true;
     };
-  }, [asOfDate, month, horizon, includeCancelled, reconcileStock, selectedDay, selectedOrder]);
+  }, [asOfDate, month, horizon, includeCancelled, reconcileStock, useMl, selectedDay, selectedOrder]);
 
-  const filteredLines = useMemo(
-    () => (onlyBlocked ? lines.filter((l) => l.at_risk_qty > 0.5) : lines),
-    [lines, onlyBlocked]
-  );
+  const filteredLines = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return lines.filter((l) => {
+      if (quickFilter === "blocked" && l.at_risk_qty <= 0.5) return false;
+      if (quickFilter === "critical" && l.readiness_pct >= 40) return false;
+      if (quickFilter === "past_due" && !l.is_after_due_date) return false;
+      if (quickFilter === "ready" && l.readiness_pct < 90) return false;
+      if (!q) return true;
+      return (
+        l.so_id.toLowerCase().includes(q) ||
+        l.customer_name.toLowerCase().includes(q) ||
+        l.fg_code.toLowerCase().includes(q) ||
+        l.fg_name.toLowerCase().includes(q) ||
+        (l.primary_bottleneck_rm || "").toLowerCase().includes(q) ||
+        l.primary_bottleneck_stage.toLowerCase().includes(q)
+      );
+    });
+  }, [lines, quickFilter, searchQuery]);
 
   const activeLine = useMemo(
     () => filteredLines.find((l) => l.plan_line_id === selectedLineId) || filteredLines[0] || null,
@@ -108,6 +147,8 @@ export function ExplorerPage({
               onClick={() => {
                 setSelectedDay("");
                 setSelectedOrder("");
+                setSearchQuery("");
+                setQuickFilter("all");
               }}
             >
               {monthLabel(month)}
@@ -133,6 +174,19 @@ export function ExplorerPage({
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <div style={{ position: "relative" }}>
+              <Search size={13} style={{ position: "absolute", left: 9, top: 9, color: "var(--muted)" }} />
+              <input
+                type="text"
+                className="ctrl-input"
+                style={{ paddingLeft: 28, width: 205 }}
+                placeholder="Search SO, FG, RM, customer..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search plan lines"
+              />
+            </div>
+
             <select
               className="ctrl-select"
               value={selectedDay}
@@ -160,16 +214,28 @@ export function ExplorerPage({
                 </option>
               ))}
             </select>
-
-            <button
-              type="button"
-              className={`pill-btn ${onlyBlocked ? "brand-active" : ""}`}
-              onClick={() => setOnlyBlocked((v) => !v)}
-            >
-              <Filter size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-              Only Blocked Lines
-            </button>
           </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+          {(
+            [
+              { id: "all", label: `All (${lines.length})` },
+              { id: "blocked", label: "Blocked" },
+              { id: "critical", label: "Critical (<40%)" },
+              { id: "past_due", label: "Past Due" },
+              { id: "ready", label: "Ready (>=90%)" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`pill-btn ${quickFilter === f.id ? "brand-active" : ""}`}
+              onClick={() => setQuickFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -293,6 +359,10 @@ export function ExplorerPage({
                 </div>
               </div>
 
+              <div className="diagnosis-box">
+                <b>Diagnosis:</b> {buildDiagnosis(activeLine)}
+              </div>
+
               <div className="grid g4" style={{ marginBottom: 12, gap: 8 }}>
                 <div style={{ background: "var(--s2)", padding: "8px 10px", borderRadius: 8 }}>
                   <div className="ctrl-label">Planned</div>
@@ -406,7 +476,12 @@ export function ExplorerPage({
         </div>
       </div>
 
-      <PoSupplierDrawer poId={drawerPoId} asOfDate={asOfDate} onClose={() => setDrawerPoId(null)} />
+      <PoSupplierDrawer
+        poId={drawerPoId}
+        asOfDate={asOfDate}
+        targetDate={activeLine?.build_date}
+        onClose={() => setDrawerPoId(null)}
+      />
     </div>
   );
 }

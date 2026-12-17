@@ -56,6 +56,19 @@ For any `as_of_date = T` and plan month `M` (under either **`within_month`** com
 - **What**: Tracks `after_due_date_planned_value` (350 plan lines build after `so.due_date`) and emits an explicit **Deferral Gaming Alert** in What-If whenever deferring a hard build into next month lifts current-month % only by shrinking its denominator.
 - **Data used**: `production_plan`, `sales_orders`.
 
+### 9. ML PO Arrival Survival Ensemble (`ml_lead_time.py` — `v3 ML`, default)
+- **What**: Predicts $P(\text{PO line clears IQC} \le \text{target\_date})$ by blending a regularized `HistGradientBoostingClassifier` (`0.65`) and regularized `LogisticRegression` (`0.35`) with the empirical vendor/lane survival CDF (`v2`), plus per-PO additive feature drivers in the PO inspection drawer.
+- **Zero-Leakage Training**: Replays historical weekly cutoffs `(cur_snap, horizon_days)` strictly satisfying `cur_snap + horizon_days < as_of_date` across 14 features (`horizon_days`, `is_approved`, `age_since_approved`, `age_ratio_to_vendor_med`, `is_import`, `sibling_received_pct`, `self_partial_received_pct`, `has_pending_iqc`, `vendor_med_cycle`, `vendor_open_backlog`, `vendor_rej_rate`, `buyer_med_approval_lag`, `log_qty`, `promised_pre_app`).
+- **UI Toggle**: Switchable anytime between `ML Survival (v3)` and `Empirical Hazard (v2)` via `Model Settings` in the header.
+
+### 10. Correlated Monte Carlo Readiness Bands (`monte_carlo.py`)
+- **What**: Runs `400` deterministic-seed correlated Gaussian-copula simulations (`PO` + `vendor` latents) over BOM kit constraints to compute `P10 / P50 / P90` monthly readiness %, Value-at-Risk `80%` range, and per-order `P(Full Ship)`.
+- **Why**: Multi-part builds experience downside convexity ($E[\min_r X_r] \le \min_r E[X_r]$); on Dec 15 (`2026-12`), deterministic readiness is `44.6%` while correlated `P10/P50/P90` spans `30.4% / 37.7% / 47.2%`.
+
+### 11. Supplier Drift Detector & Multi-Part Kit Bundles (`drift.py`, `chase.py`)
+- **Supplier Drift (`drift.py`)**: Compares each vendor's trailing 30-day cycle time and IQC rejection rate against its prior `< as_of_date` baseline to flag `Slowing` (`>= +3d` / elevated z-score) or `Quality Drift` (`>= +2pp` IQC rejection rise).
+- **Multi-Part Kit Bundles (`chase.py`)**: Groups co-blocking Chase items by `(so_id, fg_code)` and evaluates joint bundle unlock via What-If so cross-owner co-blockers are cleared together.
+
 ---
 
 ## Parameters Tried and Dropped (With Evidence)

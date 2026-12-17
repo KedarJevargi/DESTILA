@@ -40,6 +40,7 @@ export const api = {
     horizon: string;
     include_cancelled: boolean;
     reconcile_missing_snapshots: boolean;
+    use_ml?: boolean;
   }) => fetchJson<MonthScoreResponse>(`/api/score/month?${qs(params)}`),
 
   scoredLines: (params: {
@@ -48,13 +49,16 @@ export const api = {
     horizon: string;
     include_cancelled: boolean;
     reconcile_missing_snapshots: boolean;
+    use_ml?: boolean;
     build_date?: string;
     so_id?: string;
     fg_code?: string;
   }) => fetchJson<PlanLine[]>(`/api/score/lines?${qs(params)}`),
 
-  poDetail: (poId: string, asOfDate: string) =>
-    fetchJson<PODetailResponse>(`/api/score/po/${encodeURIComponent(poId)}?${qs({ as_of_date: asOfDate })}`),
+  poDetail: (poId: string, asOfDate: string, targetDate?: string) =>
+    fetchJson<PODetailResponse>(
+      `/api/score/po/${encodeURIComponent(poId)}?${qs({ as_of_date: asOfDate, target_date: targetDate })}`
+    ),
 
   chaseList: (params: {
     as_of_date: string;
@@ -62,6 +66,7 @@ export const api = {
     horizon: string;
     include_cancelled: boolean;
     reconcile_missing_snapshots: boolean;
+    use_ml?: boolean;
     owner?: string;
     stage?: string;
   }) => fetchJson<ChaseListResponse>(`/api/chase?${qs(params)}`),
@@ -124,4 +129,19 @@ export function monthLabel(m: string): string {
     "2027-01": "Jan 2027 (Draft)",
   };
   return map[m] ?? m;
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]): void {
+  const esc = (v: string | number | null | undefined) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }

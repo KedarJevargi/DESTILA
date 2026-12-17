@@ -5,20 +5,20 @@ Full-stack supply-chain decision platform built for the Destila Full-Stack Engin
 ## What It Answers
 
 1. **"How much of this month's plan can we actually build on time?"**
-   - Point-in-time (`as_of_date`) Plan Readiness Score at **Month, Day, Sales Order, Finished Good, and Raw Material** granularity (`Within Month` completion and `On Planned Date` adherence).
-   - Zero temporal leakage (`< as_of_date` event filtering + snapshot-to-date roll-forward + cross-month FIFO kit allocation).
-2. **"What one thing should we chase first to raise it?"**
-   - Ranked **Chase List** sorted by standalone ₹ value unlocked (with co-blocker warnings, owner attribution from `people.csv`, PO/Supplier inspection drawer, and 1-click **What-If Simulator**).
-3. **Bonus (+15 pts): Value Chain Inbox**
-   - Dual **CEO Risk Overview** & **Buyer Call Queue** over the 518-row `value_chain_inbox.csv` with a 7-stage pipeline funnel, vendor-grouped call list, expandable `Customer → SO → FG → RM` hierarchy tree, and visible data-hygiene overlay.
+   - Point-in-time (`as_of_date`) Plan Readiness Score at **Month, Day, Sales Order, Finished Good, and Raw Material** granularity (`Within Month` completion and `On Planned Date` adherence), plus a 4-month trajectory strip (`Oct–Jan`).
+   - Zero-leakage **`v3 ML Survival`** ensemble (`HistGradientBoostingClassifier` + `LogisticRegression`, switchable to `v2 Empirical Hazard`) with per-PO explainability drivers, **Monte Carlo `P10/P50/P90` confidence bands**, and a **30d Supplier Drift Detector**.
+2. **"What should we chase first to raise it?"**
+   - Ranked **Chase List** sorted by standalone ₹ value unlocked, **Multi-Part Kit Bundles** for co-blockers, multi-select batch simulation, saved **"My Queue"** owner filter, CSV export, PO/Supplier ML drawer, and 1-click **What-If Playbooks** with Before/After daily SVG impact chart.
+3. **Value Chain Inbox**
+   - Dual **CEO Risk Overview** & **Buyer Call Queue** over the `value_chain_inbox.csv` with a 7-stage pipeline funnel, vendor-grouped call list, expandable `Customer → SO → FG → RM` hierarchy tree, clickable PO drawer & Drill-Down links, CSV export, and visible data-hygiene overlay.
 
 ---
 
 ## Tech Stack
 
-- **Backend**: Python 3.12+ / FastAPI / SQLAlchemy 2.0 / Pydantic v2 / PostgreSQL (with automatic SQLite fallback for zero-dependency local runs)
+- **Backend**: Python 3.12+ / FastAPI / SQLAlchemy 2.0 / Pydantic v2 / scikit-learn / NumPy / PostgreSQL (with automatic SQLite fallback for zero-dependency local runs)
 - **Frontend**: React 18 / TypeScript / Vite / custom SVG visualizations
-- **Testing**: `pytest` + FastAPI `TestClient`
+- **Testing**: `pytest` + FastAPI `TestClient` (`18` tests incl. zero-leakage ML, Monte Carlo, drift, and bundle contracts)
 
 ---
 

@@ -8,7 +8,9 @@ RUN pip install --no-cache-dir \
     "sqlalchemy>=2.0.30" \
     "psycopg[binary]>=3.2.0" \
     "pydantic>=2.7.0" \
-    "pydantic-settings>=2.2.0"
+    "pydantic-settings>=2.2.0" \
+    "numpy>=2.0.0" \
+    "scikit-learn>=1.5.0"
 
 COPY app ./app
 COPY pyproject.toml ./pyproject.toml

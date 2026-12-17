@@ -5,20 +5,31 @@ from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.deps import get_chase_actions, get_dataset, get_score_result
+from app.api.deps import (
+    get_chase_actions,
+    get_chase_bundles,
+    get_dataset,
+    get_monte_carlo,
+    get_score_result,
+    get_vendor_drift,
+)
 from app.engine.dataset import FactoryDataset, parse_date
 from app.engine.lead_time import fit_lead_time_model
-from app.engine.scorer import WhatIfOverrides
+from app.engine.ml_lead_time import fit_ml_arrival_model
+from app.engine.scorer import WhatIfOverrides, _month_end
 from app.engine.simulator import run_what_if
 from app.schemas.api import (
     ChaseActionSchema,
+    ChaseBundleSchema,
     ChaseListResponse,
     DailyReadinessItem,
+    MonteCarloSchema,
     MonthScoreResponse,
     OrderReadinessItem,
     PlanLineSchema,
     RMDetailSchema,
     StageBreakdownItem,
+    VendorDriftAlertSchema,
     WhatIfRequest,
     WhatIfResponse,
     WhatIfSummaryBlock,
@@ -35,6 +46,7 @@ def get_month_score(
     include_cancelled: bool = Query(False),
     reconcile_missing_snapshots: bool = Query(True),
     naive_mode: bool = Query(False),
+    use_ml: bool = Query(True),
     ds: FactoryDataset = Depends(get_dataset),
 ):
     res = get_score_result(
@@ -45,7 +57,11 @@ def get_month_score(
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
         naive_mode=naive_mode,
+        use_ml=use_ml,
     )
+    mc = get_monte_carlo(ds, res)
+    drifts = get_vendor_drift(ds, as_of_date)
+    ml_model = fit_ml_arrival_model(ds, as_of_date, res.lead_time_model) if use_ml and not naive_mode else None
 
     # Aggregate daily breakdown (invariant: sums equal month totals)
     day_buckets: dict[str, dict] = defaultdict(
@@ -178,6 +194,7 @@ def get_month_score(
             products_count=len(b["fgs"]),
             primary_bottleneck_stage=b["worst_stage"],
             primary_bottleneck_rm=b["worst_rm"],
+            full_ship_prob_pct=mc.order_full_ship_probs.get(so_id, 0.0),
         )
         for so_id, b in sorted(order_buckets.items(), key=lambda kv: -kv[1]["value_at_risk"])
     ]
@@ -193,6 +210,7 @@ def get_month_score(
     ]
 
     chase_actions = get_chase_actions(ds, res)
+    chase_bundles = get_chase_bundles(ds, res, chase_actions)
 
     return MonthScoreResponse(
         as_of_date=res.as_of_date,
@@ -221,6 +239,22 @@ def get_month_score(
         orders=orders,
         stage_breakdown=stage_breakdown,
         top_chase_actions=[ChaseActionSchema(**asdict(a)) for a in chase_actions[:5]],
+        top_bundles=[ChaseBundleSchema(**asdict(b)) for b in chase_bundles[:3]],
+        monte_carlo=MonteCarloSchema(
+            n_simulations=mc.n_simulations,
+            p10_readiness_units_pct=mc.p10_readiness_units_pct,
+            p50_readiness_units_pct=mc.p50_readiness_units_pct,
+            p90_readiness_units_pct=mc.p90_readiness_units_pct,
+            p10_var_inr=mc.p10_var_inr,
+            p50_var_inr=mc.p50_var_inr,
+            p90_var_inr=mc.p90_var_inr,
+        ),
+        drift_alerts=[VendorDriftAlertSchema(**asdict(d)) for d in drifts[:8]],
+        ml_metrics={
+            "training_samples": ml_model.metrics.training_samples if ml_model else 0,
+            "train_brier": ml_model.metrics.train_brier if ml_model else 0.0,
+            "feature_importances": ml_model.metrics.feature_importances if ml_model else [],
+        },
     )
 
 
@@ -236,6 +270,7 @@ def get_scored_lines(
     fg_code: str | None = Query(None),
     plan_line_id: str | None = Query(None),
     include_rm_details: bool = Query(True),
+    use_ml: bool = Query(True),
     ds: FactoryDataset = Depends(get_dataset),
 ):
     res = get_score_result(
@@ -245,6 +280,7 @@ def get_scored_lines(
         horizon=horizon,
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
+        use_ml=use_ml,
     )
     out = []
     for l in res.lines:
@@ -305,6 +341,7 @@ def get_scored_lines(
 def get_po_supplier_detail(
     po_id: str,
     as_of_date: str = Query("2026-12-15"),
+    target_date: str | None = Query(None),
     ds: FactoryDataset = Depends(get_dataset),
 ):
     po = ds.purchase_orders.get(po_id)
@@ -312,6 +349,9 @@ def get_po_supplier_detail(
         raise HTTPException(status_code=404, detail=f"PO {po_id} not found as of {as_of_date}")
 
     lt = fit_lead_time_model(ds, as_of_date)
+    ml_model = fit_ml_arrival_model(ds, as_of_date, lt)
+    eff_target_date = target_date or _month_end(as_of_date[:7])
+    drifts = {d.vendor_id: d for d in get_vendor_drift(ds, as_of_date)}
     vendor = ds.vendors.get(po.vendor_id)
     buyer = ds.people.get(po.buyer_id)
     as_of_d = parse_date(as_of_date)
@@ -347,6 +387,7 @@ def get_po_supplier_detail(
                     "qty_rejected": qc_known.qty_rejected if qc_known else 0.0,
                 }
             )
+        ml_prob, ml_drivers = ml_model.explain_po_line(ln.po_line_id, eff_target_date)
         lines_out.append(
             {
                 "po_line_id": ln.po_line_id,
@@ -359,10 +400,14 @@ def get_po_supplier_detail(
                 "qty_passed_as_of": pass_qty,
                 "qty_rejected_as_of": rej_qty,
                 "open_qty": max(0.0, ln.qty - rec_qty),
+                "ml_arrival_prob_pct": round(ml_prob * 100.0, 1),
+                "ml_target_date": eff_target_date,
+                "ml_drivers": [asdict(d) for d in ml_drivers],
                 "receipts": recs_out,
             }
         )
 
+    drift_info = drifts.get(po.vendor_id)
     return {
         "po_id": po.po_id,
         "so_id": po.so_id,
@@ -380,6 +425,8 @@ def get_po_supplier_detail(
             "historical_median_cycle_days": round(lt.vendor_median_days.get(po.vendor_id, 14.0), 1),
             "historical_late_pct": round(lt.vendor_late_pct.get(po.vendor_id, 80.0), 1),
             "historical_yield_pct": round(lt.vendor_yield_rate.get(po.vendor_id, lt.global_yield_rate) * 100.0, 2),
+            "drift_status": drift_info.status if drift_info else "Stable",
+            "drift_delta_days": drift_info.lead_time_delta_days if drift_info else 0.0,
         },
         "lines": lines_out,
     }
@@ -392,6 +439,7 @@ def get_chase_list(
     horizon: str = Query("within_month", pattern="^(within_month|on_planned_date)$"),
     include_cancelled: bool = Query(False),
     reconcile_missing_snapshots: bool = Query(True),
+    use_ml: bool = Query(True),
     owner: str | None = Query(None),
     stage: str | None = Query(None),
     ds: FactoryDataset = Depends(get_dataset),
@@ -403,8 +451,10 @@ def get_chase_list(
         horizon=horizon,
         include_cancelled=include_cancelled,
         reconcile_missing_snapshots=reconcile_missing_snapshots,
+        use_ml=use_ml,
     )
     all_actions = get_chase_actions(ds, res)
+    bundles = get_chase_bundles(ds, res, all_actions)
     owners = sorted({a.owner_name for a in all_actions})
     stages = sorted({a.stage for a in all_actions})
     filtered = [
@@ -419,6 +469,7 @@ def get_chase_list(
         owners=owners,
         stages=stages,
         actions=filtered,
+        bundles=[ChaseBundleSchema(**asdict(b)) for b in bundles],
     )
 
 
@@ -495,6 +546,7 @@ def simulate_what_if(
         horizon=req.horizon,
         include_cancelled=req.include_cancelled,
         reconcile_missing_snapshots=req.reconcile_missing_snapshots,
+        use_ml=req.use_ml,
         overrides=ov,
     )
     return WhatIfResponse(

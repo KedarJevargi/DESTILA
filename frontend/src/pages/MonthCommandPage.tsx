@@ -1,29 +1,54 @@
-import { AlertTriangle, ArrowRight, PlayCircle } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, Layers, PlayCircle, TrendingDown } from "lucide-react";
 import { fmtINR, fmtNum, fmtPct, monthLabel } from "../api/client";
 import { DailySpreadChart } from "../components/DailySpreadChart";
-import type { ChaseAction, MonthScoreResponse } from "../types";
+import type { ChaseAction, MonthScoreResponse, WhatIfPreset } from "../types";
+
+export interface TrajectoryItem {
+  month: string;
+  readiness_units_pct: number;
+  planned_qty: number;
+  expected_buildable_qty: number;
+  value_at_risk: number;
+}
 
 interface Props {
   score: MonthScoreResponse | null;
   loading: boolean;
+  trajectory: TrajectoryItem[];
+  onSelectMonth: (month: string) => void;
   onDrillDay: (buildDate: string) => void;
   onDrillOrder: (soId: string) => void;
   onOpenChase: () => void;
   onOpenDataHealth: () => void;
   onSimulateAction: (action: ChaseAction) => void;
+  onSimulatePreset: (preset: WhatIfPreset) => void;
 }
 
 export function MonthCommandPage({
   score,
   loading,
+  trajectory,
+  onSelectMonth,
   onDrillDay,
   onDrillOrder,
   onOpenChase,
   onOpenDataHealth,
   onSimulateAction,
+  onSimulatePreset,
 }: Props) {
   if (loading && !score) {
-    return <div className="card">Calculating point-in-time Plan Readiness...</div>;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="skeleton-box" style={{ height: 150 }} />
+        <div className="grid g4">
+          <div className="skeleton-box" />
+          <div className="skeleton-box" />
+          <div className="skeleton-box" />
+          <div className="skeleton-box" />
+        </div>
+        <div className="skeleton-box" style={{ height: 220 }} />
+      </div>
+    );
   }
   if (!score) return null;
 
@@ -31,14 +56,73 @@ export function MonthCommandPage({
   const stockPct = score.planned_qty > 0 ? (score.confirmed_stock_qty / score.planned_qty) * 100 : 0;
   const supPct = score.planned_qty > 0 ? (score.expected_supply_qty / score.planned_qty) * 100 : 0;
   const riskPct = score.planned_qty > 0 ? (score.at_risk_qty / score.planned_qty) * 100 : 0;
+  const mc = score.monte_carlo;
+  const isMl = score.model_mode === "ml_v3";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="hero-banner">
+      {trajectory.length > 0 && (
+        <div className="grid g4" style={{ gap: 10 }}>
+          {trajectory.map((t) => {
+            const active = t.month === score.month;
+            return (
+              <button
+                key={t.month}
+                type="button"
+                onClick={() => onSelectMonth(t.month)}
+                className="card clickable"
+                style={{
+                  textAlign: "left",
+                  padding: "10px 14px",
+                  border: active ? "2px solid var(--brand)" : "1px solid var(--hair)",
+                  background: active ? "var(--brand-soft)" : "var(--s1)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: active ? "var(--brand-h)" : "var(--ink)" }}>
+                    {monthLabel(t.month)}
+                  </span>
+                  <span className="num" style={{ fontSize: 16, fontWeight: 800, color: active ? "var(--brand-h)" : "var(--ink)" }}>
+                    {fmtPct(t.readiness_units_pct)}
+                  </span>
+                </div>
+                <div style={{ height: 5, borderRadius: 999, background: "var(--s3)", margin: "6px 0", overflow: "hidden" }}>
+                  <div
+                    style={{
+                      width: `${Math.min(100, t.readiness_units_pct)}%`,
+                      height: "100%",
+                      background: t.readiness_units_pct >= 80 ? "var(--ok)" : t.readiness_units_pct >= 55 ? "#D49B2A" : "var(--brand)",
+                    }}
+                  />
+                </div>
+                <div className="num" style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                  {fmtNum(t.expected_buildable_qty)}/{fmtNum(t.planned_qty)}u · Risk {fmtINR(t.value_at_risk)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="hero-banner" style={{ opacity: loading ? 0.88 : 1, transition: "opacity 0.15s" }}>
         <div style={{ maxWidth: 820 }}>
-          <div style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--tan)", fontWeight: 700 }}>
-            {monthLabel(score.month)} · As of {score.as_of_date} ·{" "}
-            {score.horizon === "within_month" ? "Within-Month Completion" : "On-Planned-Date Adherence"}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--tan)", fontWeight: 700 }}>
+            <span>
+              {monthLabel(score.month)} · As of {score.as_of_date} ·{" "}
+              {score.horizon === "within_month" ? "Within-Month Completion" : "On-Planned-Date Adherence"}
+            </span>
+            <span
+              style={{
+                background: isMl ? "rgba(218,108,58,0.22)" : "rgba(255,255,255,0.12)",
+                color: "#fff",
+                padding: "2px 8px",
+                borderRadius: 999,
+                fontSize: 10.5,
+                letterSpacing: "0.04em",
+              }}
+            >
+              {isMl ? "ML Survival (v3)" : "Empirical Hazard (v2)"}
+            </span>
           </div>
           <h1>
             {fmtPct(score.readiness_units_pct)} of {monthLabel(score.month)} plan expected to build ({fmtINR(score.expected_value)} of{" "}
@@ -59,6 +143,11 @@ export function MonthCommandPage({
           <div style={{ fontSize: 12.5, color: "#cfcdc9", marginTop: 4 }} className="num">
             Value-weighted: {fmtPct(score.readiness_value_pct)}
           </div>
+          {mc && (
+            <div style={{ fontSize: 11.5, color: "var(--tan)", marginTop: 3 }} className="num">
+              80% CI: {fmtPct(mc.p10_readiness_units_pct)} – {fmtPct(mc.p90_readiness_units_pct)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -101,6 +190,14 @@ export function MonthCommandPage({
             <div style={{ width: `${supPct}%`, background: "#D49B2A" }} />
             <div style={{ width: `${riskPct}%`, background: "var(--brand)" }} />
           </div>
+          {mc && (
+            <div className="kpi-sub num" style={{ marginTop: 6, fontSize: 11.5 }}>
+              Monte Carlo P10/P50/P90:{" "}
+              <b>
+                {fmtPct(mc.p10_readiness_units_pct)} / {fmtPct(mc.p50_readiness_units_pct)} / {fmtPct(mc.p90_readiness_units_pct)}
+              </b>
+            </div>
+          )}
         </div>
 
         <div className="card">
@@ -111,8 +208,13 @@ export function MonthCommandPage({
           <div className="kpi-sub num">
             Out of {fmtINR(score.planned_value)} planned ({fmtPct(100 - score.readiness_value_pct)} at risk)
           </div>
+          {mc && (
+            <div className="kpi-sub num" style={{ fontSize: 11.5 }}>
+              VaR 80% range: <b>{fmtINR(mc.p10_var_inr)}</b> – <b>{fmtINR(mc.p90_var_inr)}</b> ({mc.n_simulations} runs)
+            </div>
+          )}
           {score.after_due_date_planned_value > 0 && (
-            <div className="kpi-sub" style={{ color: "var(--warn)" }}>
+            <div className="kpi-sub" style={{ color: "var(--warn)", fontSize: 11.5 }}>
               {fmtINR(score.after_due_date_planned_value)} scheduled past customer due date
             </div>
           )}
@@ -130,18 +232,63 @@ export function MonthCommandPage({
         </div>
 
         <div className="card">
-          <div className="card-title">4. Snapshot Anchor</div>
+          <div className="card-title">4. Anchor &amp; Model</div>
           <div className="kpi-val num" style={{ fontSize: 22 }}>
             {score.snapshot_anchor_date || "Ledger Only"}
           </div>
           <div className="kpi-sub">
             Rolled forward to <span className="mono">{score.as_of_date}</span>
           </div>
-          <div className="kpi-sub">
-            Mode: <span className="badge badge-neutral">{score.reconcile_missing_snapshots ? "Reconciled" : "Strict Snapshot"}</span>
+          <div className="kpi-sub" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+            <span className="badge badge-neutral">{score.reconcile_missing_snapshots ? "Reconciled" : "Strict"}</span>
+            <span className={`badge ${isMl ? "badge-brand" : "badge-neutral"}`}>
+              {isMl ? `ML v3 (${fmtNum(score.ml_metrics?.training_samples || 0)} rows)` : "Empirical v2"}
+            </span>
           </div>
         </div>
       </div>
+
+      {score.drift_alerts && score.drift_alerts.length > 0 && (
+        <div className="card" style={{ padding: "12px 16px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
+            <div className="card-title" style={{ margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+              <TrendingDown size={15} color="var(--brand)" />
+              Early-Warning Supplier Drift Detector (Trailing 30d vs Prior Baseline)
+            </div>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+              {score.drift_alerts.length} supplier(s) showing significant lead-time slowdown or IQC quality drop
+            </span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+            {score.drift_alerts.map((d) => (
+              <div
+                key={d.vendor_id}
+                style={{
+                  border: "1px solid var(--hair)",
+                  background: d.status === "Quality Drift" ? "var(--danger-soft)" : "var(--warn-soft)",
+                  borderRadius: 10,
+                  padding: "9px 12px",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontWeight: 700, fontSize: 13 }}>{d.vendor_name}</span>
+                  <span className={`badge ${d.status === "Quality Drift" ? "badge-danger" : "badge-warn"}`}>
+                    {d.status}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
+                  {d.lane} · {d.active_open_pos} open PO(s)
+                </div>
+                <div className="num" style={{ fontSize: 12.5, marginTop: 4, fontWeight: 600 }}>
+                  {d.lead_time_delta_days >= 3
+                    ? `Cycle ${d.baseline_median_days}d → ${d.recent_median_days}d (+${d.lead_time_delta_days}d)`
+                    : `IQC Rej ${d.baseline_rej_pct}% → ${d.recent_rej_pct}% (+${d.rej_delta_pp}pp)`}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-title">Daily Plan Spread &amp; Readiness (Click Any Day to Drill Down)</div>
@@ -202,6 +349,51 @@ export function MonthCommandPage({
               </div>
             ))}
           </div>
+
+          {score.top_bundles && score.top_bundles.length > 0 && (
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--hair)" }}>
+              <div className="card-title" style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                <Layers size={14} color="var(--brand)" />
+                Multi-Part Kit Bundles (Co-Blocker Joint Unlocks)
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {score.top_bundles.slice(0, 2).map((b) => (
+                  <div
+                    key={b.bundle_id}
+                    style={{
+                      background: "var(--s2)",
+                      borderRadius: 10,
+                      padding: "9px 12px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{b.title}</div>
+                      <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                        {b.customer_name} · Owners: {b.owners.join(", ")}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
+                      <div className="num" style={{ fontWeight: 700, color: "var(--ok)", fontSize: 13 }}>
+                        +{fmtINR(b.bundle_unlock_value_inr)} ({fmtNum(b.bundle_unlock_units, 0)}u)
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        style={{ marginTop: 4 }}
+                        onClick={() => onSimulatePreset(b.what_if_preset)}
+                      >
+                        <PlayCircle size={12} /> Simulate Bundle
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="card">
@@ -233,7 +425,8 @@ export function MonthCommandPage({
             ))}
           </div>
 
-          <div className="card-title" style={{ marginTop: 14 }}>
+          <div className="card-title" style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 6 }}>
+            <Activity size={13} />
             Top At-Risk Sales Orders (Click to Drill Down)
           </div>
           <div className="table-wrap">
@@ -243,6 +436,7 @@ export function MonthCommandPage({
                   <th>Order</th>
                   <th>Customer</th>
                   <th className="text-right">Score</th>
+                  <th className="text-right">P(Full Ship)</th>
                   <th className="text-right">Value at Risk</th>
                 </tr>
               </thead>
@@ -265,6 +459,9 @@ export function MonthCommandPage({
                       >
                         {fmtPct(o.readiness_units_pct)}
                       </span>
+                    </td>
+                    <td className="text-right num" style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                      {fmtPct(o.full_ship_prob_pct)}
                     </td>
                     <td className="text-right num" style={{ fontWeight: 600 }}>
                       {fmtINR(o.value_at_risk)}
