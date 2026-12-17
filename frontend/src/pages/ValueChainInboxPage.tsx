@@ -143,7 +143,7 @@ export function ValueChainInboxPage() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <h2 style={{ margin: 0, fontSize: 20 }}>Value Chain Inbox</h2>
-              <span className="badge badge-brand">Bonus · 518 Open Blockers</span>
+              <span className="badge badge-brand">518 Open Blockers</span>
             </div>
             <div style={{ fontSize: 13, color: "var(--muted)" }}>
               Replaces Excel scrolling with live CEO risk views, Buyer supplier-call queues, and expandable Customer → SO → FG → RM trees.

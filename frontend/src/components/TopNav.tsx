@@ -28,14 +28,14 @@ interface Props {
   dqCount: number;
 }
 
-const TABS: { key: TabKey; label: string; icon: typeof Activity; badge?: string }[] = [
+const TABS: { key: TabKey; label: string; icon: typeof Activity }[] = [
   { key: "command", label: "Month Command", icon: Activity },
   { key: "explore", label: "Drill-Down", icon: GitBranch },
   { key: "chase", label: "Chase List", icon: CheckSquare },
   { key: "what-if", label: "What-If", icon: Sliders },
   { key: "backtest", label: "Back-test", icon: BarChart3 },
   { key: "data-health", label: "Data Health", icon: AlertTriangle },
-  { key: "inbox", label: "Value Chain Inbox", icon: Inbox, badge: "+15 Bonus" },
+  { key: "inbox", label: "Value Chain Inbox", icon: Inbox },
 ];
 
 const AS_OF_PRESETS = [
@@ -85,7 +85,6 @@ export function TopNav({
               >
                 <Icon size={15} />
                 <span>{t.label}</span>
-                {t.badge && <span className="nav-badge">{t.badge}</span>}
                 {t.key === "data-health" && dqCount > 0 && (
                   <span className="nav-badge">{dqCount}</span>
                 )}
